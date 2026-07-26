@@ -241,6 +241,13 @@ This project was not intended to be used for spam, abuse, or anything of the sor
 
 Built on the excellent [psnawp](https://github.com/isFakeAccount/psnawp) library, which handles authentication, rate limiting, and the title-stats and trophy endpoints. Special thanks to [@andshrew](https://github.com/andshrew/PlayStation-Trophies) for documenting the PlayStation API endpoints, including the wishlist query this tool uses.
 
+## More tiny tools for home labs
+
+Agent skills: [unifi](https://github.com/t3chnaztea/unifi-skills) · [home-assistant](https://github.com/t3chnaztea/home-assistant-skills) · [batocera](https://github.com/t3chnaztea/batocera-skills) · [psn](https://github.com/t3chnaztea/awesome-psn-skills)  
+Retro cabinet: [batocera-toolbox](https://github.com/t3chnaztea/batocera-toolbox) · [batocera-holidays](https://github.com/t3chnaztea/batocera-holidays)  
+Home server: [dell-ipmi-fan-control](https://github.com/t3chnaztea/dell-ipmi-fan-control) · [plex-preroll-roulette](https://github.com/t3chnaztea/plex-preroll-roulette)  
+Desktop: [fastfetch-macos-gradient-hud](https://github.com/t3chnaztea/fastfetch-macos-gradient-hud)
+
 ## License
 
 [MIT](LICENSE)
