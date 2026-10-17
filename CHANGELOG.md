@@ -14,6 +14,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Redact the NPSSO token from any unexpected error surfaced during
   authentication, so it can never echo back to the terminal, shell logs, or CI.
 
+### Fixed
+- `--wishlist` on a forbidden wishlist now reports the error and still prints
+  the files-written summary instead of an "unexpected failure".
+- `--trophies` skips a batch that hits a rate limit (429), a server error, or a
+  dropped connection, as documented, instead of aborting the run. A rejected
+  session token still aborts.
+- `--limit 0` is rejected; it used to silently mean "no limit".
+- The friction-tolerance abandon rate counts a game once even when it is both
+  early- and late-abandoned, so it can no longer exceed 100%.
+
 ## [1.1.1] - 2026-07-12
 
 Docs-only release; no code changes.

@@ -234,3 +234,45 @@ def test_enrich_trophies_maps_by_np_title_id():
     by_id = {g.title_id: g for g in games}
     assert by_id["CUSA1_00"].completion_progress == 82.0
     assert by_id["PPSA2_00"].completion_progress == 15.0
+
+
+class FlakyTrophySource(FakeSource):
+    """Raises ``exc`` on the first trophy batch, then serves normally."""
+
+    def __init__(self, stats, trophies, exc):
+        super().__init__(stats, trophies)
+        self._exc = exc
+        self._calls = 0
+
+    def trophy_titles_for_title(self, title_ids):
+        self._calls += 1
+        if self._calls == 1:
+            raise self._exc
+        return super().trophy_titles_for_title(title_ids)
+
+
+def _two_batch_games():
+    stats = [
+        FakeStat("A", "CUSA1_00", PlatformCategory.PS4, play_duration=timedelta(hours=10)),
+        FakeStat("B", "PPSA2_00", PlatformCategory.PS5, play_duration=timedelta(hours=10)),
+    ]
+    games, _ = fetch_title_stats(FakeSource(stats), ["ps4", "ps5"], min_hours=1.0)
+    trophies = {"CUSA1_00": FakeTrophy("CUSA1_00", 82), "PPSA2_00": FakeTrophy("PPSA2_00", 15)}
+    return stats, games, trophies
+
+
+def test_enrich_trophies_skips_rate_limited_batch():
+    from psnawp_api.core.psnawp_exceptions import PSNAWPTooManyRequestsError
+
+    stats, games, trophies = _two_batch_games()
+    source = FlakyTrophySource(stats, trophies, PSNAWPTooManyRequestsError("too many requests"))
+    assert enrich_trophies(source, games, batch_size=1) == 1
+
+
+def test_enrich_trophies_aborts_on_rejected_token():
+    from psnawp_api.core.psnawp_exceptions import PSNAWPUnauthorizedError
+
+    stats, games, trophies = _two_batch_games()
+    source = FlakyTrophySource(stats, trophies, PSNAWPUnauthorizedError("unauthorized"))
+    with pytest.raises(PSNAWPUnauthorizedError):
+        enrich_trophies(source, games, batch_size=1)

@@ -164,3 +164,26 @@ def test_wishlist_unavailable_is_fatal_but_library_still_written(monkeypatch, tm
     # the library export completed before the wishlist failure
     assert list(tmp_path.glob("psn_library_*.csv"))
     assert not (tmp_path / "wishlist.csv").exists()
+
+
+def test_limit_zero_is_rejected(capsys):
+    rc = cli.main(["--npsso", "z" * 64, "--limit", "0"])
+    assert rc == cli.EXIT_FATAL
+    assert "--limit must be 1 or more" in capsys.readouterr().err
+
+
+def test_wishlist_forbidden_is_fatal_but_summary_prints(monkeypatch, tmp_path, capsys):
+    from psnstats.fetch import ForbiddenError
+
+    _patch_network(monkeypatch)
+
+    def boom(psnawp):
+        raise ForbiddenError("private")
+
+    monkeypatch.setattr(cli, "fetch_wishlist", boom)
+    rc = cli.main(["--npsso", "z" * 64, "--wishlist", "--output", str(tmp_path), "--quiet"])
+    assert rc == cli.EXIT_FATAL
+    captured = capsys.readouterr()
+    assert "wishlist forbidden" in captured.err
+    assert "unexpected failure" not in captured.err
+    assert "wrote" in captured.out

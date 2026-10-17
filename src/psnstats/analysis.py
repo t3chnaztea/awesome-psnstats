@@ -277,7 +277,13 @@ def analyze_preferences(
     late_abandon_count = sum(1 for g in per_game_features if g["abandonment_flags"]["late_abandon"])
     early_abandon_rate = early_abandon_count / max(game_count, 1)
     late_abandon_rate = late_abandon_count / max(game_count, 1)
-    total_abandon_rate = (early_abandon_count + late_abandon_count) / max(game_count, 1)
+    # A game can carry both flags; count it once so the rate stays <= 100%.
+    abandoned_count = sum(
+        1
+        for g in per_game_features
+        if g["abandonment_flags"]["early_abandon"] or g["abandonment_flags"]["late_abandon"]
+    )
+    total_abandon_rate = abandoned_count / max(game_count, 1)
     friction_tolerance = max(5, min(95, 95 - (total_abandon_rate * 180)))
     friction_contributors = [
         g["title"]

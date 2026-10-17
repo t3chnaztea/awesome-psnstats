@@ -256,6 +256,10 @@ def _main(argv: list[str] | None = None) -> int:
     # md is the analysis report, so requesting it implies --analyze.
     do_analyze = args.analyze or bool(args.compare) or "md" in formats
 
+    if args.limit is not None and args.limit < 1:
+        err(c.red("error: --limit must be 1 or more (omit it for the full library)."))
+        return EXIT_FATAL
+
     if args.wishlist and args.user:
         err(c.red("error: --wishlist cannot combine with --user."))
         err("  Sony exposes no public wishlist; only your own account's wishlist is reachable.")
@@ -388,6 +392,10 @@ def _main(argv: list[str] | None = None) -> int:
             err(c.red(f"error: wishlist unavailable: {exc}"))
             err("  the library export above still completed; if this persists, check for a")
             err("  newer psnstats (Sony rotates this undocumented query occasionally).")
+            wishlist_failed = True
+        except ForbiddenError as exc:
+            err(c.red(f"error: wishlist forbidden: {exc}"))
+            err("  the library export above still completed.")
             wishlist_failed = True
         else:
             say(c.dim(f"  {len(wishlist)} wishlist item(s)"), 2)

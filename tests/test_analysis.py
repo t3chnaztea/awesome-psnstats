@@ -72,6 +72,23 @@ def test_friction_tolerance_with_one_abandon(now):
     assert pkg["preferences"]["traits"]["friction_tolerance"]["value"] == 50.0
 
 
+def test_friction_tolerance_counts_double_flagged_game_once(now):
+    # One game is both early- and late-abandoned; it counts once: 1/4 -> 50.0
+    good = [
+        make_game(title=f"G{i}", title_id=f"CUSA{i:05d}_00", playtime_hours=5.0, completion_progress=90)
+        for i in range(3)
+    ]
+    bad = make_game(
+        title="Abandoned", title_id="CUSA99999_00", playtime_hours=12.0, play_count=3, completion_progress=10
+    )
+    pkg = analyze_preferences([*good, bad], now=now)
+    assert any(
+        f["abandonment_flags"] == {"early_abandon": True, "late_abandon": True}
+        for f in pkg["per_game_features"]
+    )
+    assert pkg["preferences"]["traits"]["friction_tolerance"]["value"] == 50.0
+
+
 def test_variety_single_system_is_floor(now):
     games = [make_game(title=f"G{i}", title_id=f"CUSA{i:05d}_00", system="PS4") for i in range(4)]
     pkg = analyze_preferences(games, now=now)

@@ -16,12 +16,14 @@ from datetime import timezone
 from psnawp_api import PSNAWP
 from psnawp_api.core.psnawp_exceptions import (
     PSNAWPAuthenticationError,
+    PSNAWPError,
     PSNAWPForbiddenError,
     PSNAWPInvalidTokenError,
     PSNAWPNotFoundError,
     PSNAWPUnauthorizedError,
 )
 from psnawp_api.models.title_stats import PlatformCategory
+from requests import RequestException
 
 from .analysis import Game
 
@@ -264,7 +266,11 @@ def enrich_trophies(
                 if game is not None and progress is not None:
                     game.completion_progress = float(progress)
                     enriched += 1
-        except (PSNAWPForbiddenError, PSNAWPNotFoundError, PSNAWPAuthenticationError):
+        except (PSNAWPUnauthorizedError, PSNAWPInvalidTokenError):
+            # A rejected session token fails every later batch too; abort.
+            raise
+        except (PSNAWPError, RequestException):
+            # Private set, 429, 5xx, or a dropped connection: skip this batch.
             continue
         if on_progress is not None:
             on_progress(min(i + batch_size, len(ids)), len(ids))
