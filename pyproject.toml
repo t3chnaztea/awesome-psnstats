@@ -1,5 +1,6 @@
 [build-system]
-requires = ["hatchling"]
+# 1.32+ writes metadata 2.5, which the publish action pinned in release.yml rejects.
+requires = ["hatchling==1.31.0"]
 build-backend = "hatchling.build"
 
 [project]
