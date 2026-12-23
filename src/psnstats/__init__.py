@@ -1,3 +1,3 @@
 """psnstats: export PlayStation Network play history and build a taste profile."""
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"

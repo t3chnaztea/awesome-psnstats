@@ -39,6 +39,10 @@ classifiers = [
 dependencies = ["psnawp>=3.0,<4"]
 
 [project.optional-dependencies]
+# HowLongToBeat has no official API, so this pulls a scraper (and with it
+# aiohttp/requests/beautifulsoup4/fake_useragent). Kept optional so the core
+# tool stays a single dependency and does not break when HLTB changes markup.
+hltb = ["howlongtobeatpy>=1.0"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.urls]

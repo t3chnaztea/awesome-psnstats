@@ -173,6 +173,23 @@ class WishlistItem:
     one of several editions) or ``Concept`` (an unreleased game with no SKU yet,
     e.g. a pre-announcement page). Concepts have no platforms/classification/price.
     Prices are Sony's localized display strings (e.g. ``"$19.99"``), kept verbatim.
+
+    **Subscription fields.** Sony's ``SkuPrice`` carries branding that says
+    whether a subscription is involved, and it means two different things:
+
+    * ``service_branding`` brands the price *being shown*. ``["PS_PLUS"]`` means
+      ``discounted_price`` already **is** the PlayStation Plus member price.
+    * ``upsell_service_branding`` / ``upsell_text`` describe a price you are
+      **not** getting. ``["PS_PLUS"]`` means a cheaper member price exists and
+      the shown price is the non-member one.
+
+    Both are captured verbatim rather than collapsed into one "plus" flag,
+    because "you are paying the member price" and "there is a member price you
+    are missing" are opposite facts.
+
+    ``is_tied_to_subscription`` marks a price that only exists while a
+    subscription is active. It is NOT the same as inclusion in the PS Plus
+    Extra/Premium *catalog*, which this endpoint does not report at all.
     """
 
     name: str
@@ -184,6 +201,32 @@ class WishlistItem:
     discounted_price: str = ""
     discount_text: str = ""
     box_art_url: str = ""
+    sku_id: str = ""
+    service_branding: list[str] = field(default_factory=list)
+    upsell_service_branding: list[str] = field(default_factory=list)
+    upsell_text: str = ""
+    is_free: bool = False
+    is_exclusive: bool = False
+    is_tied_to_subscription: bool = False
+
+    @property
+    def is_plus_price(self) -> bool:
+        """True when the shown price already is the PS Plus member price."""
+        return "PS_PLUS" in self.service_branding
+
+    @property
+    def has_plus_upsell(self) -> bool:
+        """True when a cheaper PS Plus member price exists but is not applied."""
+        return "PS_PLUS" in self.upsell_service_branding
+
+
+def _branding(value) -> list[str]:
+    """Normalize a branding array, dropping Sony's ``NONE`` placeholder.
+
+    Sony sends ``["NONE"]`` rather than ``[]`` when no subscription is involved,
+    so an empty list here means "no branding" for both shapes.
+    """
+    return [b for b in (value or []) if b and b != "NONE"]
 
 
 def normalize_wishlist_entry(entry: dict) -> WishlistItem:
@@ -200,6 +243,13 @@ def normalize_wishlist_entry(entry: dict) -> WishlistItem:
         discounted_price=price.get("discountedPrice") or "",
         discount_text=price.get("discountText") or "",
         box_art_url=box_art.get("url") or "",
+        sku_id=price.get("skuId") or "",
+        service_branding=_branding(price.get("serviceBranding")),
+        upsell_service_branding=_branding(price.get("upsellServiceBranding")),
+        upsell_text=price.get("upsellText") or "",
+        is_free=bool(price.get("isFree")),
+        is_exclusive=bool(price.get("isExclusive")),
+        is_tied_to_subscription=bool(price.get("isTiedToSubscription")),
     )
 
 

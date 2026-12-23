@@ -16,6 +16,14 @@ from pathlib import Path
 from . import __version__
 from .analysis import analyze_preferences
 from .compare import compare_packages, render_compare
+from .enrich import (
+    DEFAULT_IGDB_FILE,
+    build_clients,
+    enrich_titles,
+    load_cache,
+    save_cache,
+    worth_caching,
+)
 from .fetch import (
     AuthError,
     ForbiddenError,
@@ -27,6 +35,9 @@ from .fetch import (
     fetch_wishlist,
     resolve_source,
 )
+from .html import render_html_report, render_share_card_svg
+from .pricelog import append_observations
+from .raster import svg_to_png
 from .report import render_ascii_report, render_markdown_report
 from .writers import (
     write_analysis_csv,
@@ -137,6 +148,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="fetch trophy completion (fills completion/abandonment; ~80 extra "
         "requests on a 400-game library)",
     )
+    enrich.add_argument(
+        "--enrich",
+        action="store_true",
+        help="add how-long-to-beat hours and genres to the wishlist from IGDB "
+        "and HowLongToBeat (requires --wishlist; results are cached in "
+        "wishlist_enrichment.json and reused on later runs)",
+    )
 
     analysis = p.add_argument_group("analysis")
     analysis.add_argument(
@@ -150,9 +168,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="diff this run against a previous preferences.json (implies --analyze)",
     )
 
+    presentation = p.add_argument_group("presentation")
+    presentation.add_argument(
+        "--report",
+        action="store_true",
+        help="write the illustrated HTML report and a square share card (implies --analyze)",
+    )
+    presentation.add_argument(
+        "--card-label",
+        metavar="TEXT",
+        help="heading on the share card (default: 'My PlayStation library')",
+    )
+    presentation.add_argument(
+        "--no-png",
+        action="store_true",
+        help="skip rasterizing the share card even if a browser is available",
+    )
+
     output = p.add_argument_group("output")
     output.add_argument(
         "--output", default="./psn-export", metavar="DIR", help="output directory (default: ./psn-export)"
+    )
+    output.add_argument(
+        "--no-price-log",
+        action="store_true",
+        help="skip appending to wishlist_price_log.jsonl (--wishlist records price moves by default)",
     )
     output.add_argument(
         "--format",
@@ -253,8 +293,9 @@ def _main(argv: list[str] | None = None) -> int:
         err(c.red(f"error: {exc}"))
         return EXIT_FATAL
 
-    # md is the analysis report, so requesting it implies --analyze.
-    do_analyze = args.analyze or bool(args.compare) or "md" in formats
+    # md is the analysis report, so requesting it implies --analyze. So does
+    # --report: the HTML and the card are rendered from the analysis package.
+    do_analyze = args.analyze or bool(args.compare) or args.report or "md" in formats
 
     if args.limit is not None and args.limit < 1:
         err(c.red("error: --limit must be 1 or more (omit it for the full library)."))
@@ -264,6 +305,24 @@ def _main(argv: list[str] | None = None) -> int:
         err(c.red("error: --wishlist cannot combine with --user."))
         err("  Sony exposes no public wishlist; only your own account's wishlist is reachable.")
         return EXIT_FATAL
+
+    # Fail on the flag combination before spending an authenticated library
+    # fetch, not after.
+    if args.enrich and not args.wishlist:
+        err(c.red("error: --enrich has nothing to enrich without --wishlist."))
+        err("  IGDB/HowLongToBeat are matched by store title, which only the wishlist carries.")
+        return EXIT_FATAL
+
+    enrich_clients: dict = {}
+    if args.enrich:
+        enrich_clients = build_clients()
+        if not enrich_clients:
+            err(c.red("error: --enrich needs at least one configured source."))
+            err("  IGDB: register a Confidential app at https://dev.twitch.tv/console/apps, then")
+            err(f"        write two lines (client id, secret) to {DEFAULT_IGDB_FILE} and chmod 600 it")
+            err("        (or set IGDB_CLIENT_ID / IGDB_CLIENT_SECRET).")
+            err("  HowLongToBeat: pip install 'awesome-psnstats[hltb]'")
+            return EXIT_FATAL
 
     npsso, npsso_warnings = resolve_npsso(args)
     for warning in npsso_warnings:
@@ -381,6 +440,34 @@ def _main(argv: list[str] | None = None) -> int:
             )
             written.append(md_path.name)
 
+        if args.report:
+            html_path = outdir / f"psn_report_{date_str}.html"
+            html_path.write_text(
+                render_html_report(package, fetch_stats=fetch_stats, top=max(args.top, 12)),
+                encoding="utf-8",
+            )
+            written.append(html_path.name)
+
+            card_svg = render_share_card_svg(package, label=args.card_label)
+            svg_path = outdir / f"psn_card_{date_str}.svg"
+            svg_path.write_text(card_svg, encoding="utf-8")
+            written.append(svg_path.name)
+
+            if args.no_png:
+                say(c.dim("  share card left as SVG (--no-png)"), 2)
+            else:
+                png_path = svg_to_png(card_svg, outdir / f"psn_card_{date_str}.png", 1200, 1200)
+                if png_path is not None:
+                    written.append(png_path.name)
+                else:
+                    say(
+                        c.dim(
+                            "  no working Chrome/Chromium found: card written as SVG only "
+                            "(open it in a browser and export, or install one to get a PNG)"
+                        ),
+                        2,
+                    )
+
     # Wishlist export (own account; store products, not played titles, so it
     # gets its own files rather than rows in the library).
     wishlist_failed = False
@@ -399,16 +486,45 @@ def _main(argv: list[str] | None = None) -> int:
             wishlist_failed = True
         else:
             say(c.dim(f"  {len(wishlist)} wishlist item(s)"), 2)
+
+            # Enrich before writing, so the hours/genres land in the same files
+            # as the prices rather than in a sidecar a reader has to join.
+            enrichment = None
+            if enrich_clients:
+                enrichment = _run_enrichment(
+                    wishlist, enrich_clients, outdir, say, err, c, verbosity, written
+                )
+
             # Stable, un-dated filenames (like preferences.json) so agents can
             # point at them across runs.
             if "csv" in formats:
                 wl_csv = outdir / "wishlist.csv"
-                write_wishlist_csv(wishlist, wl_csv)
+                write_wishlist_csv(wishlist, wl_csv, enrichment)
                 written.append(wl_csv.name)
             if "json" in formats:
                 wl_json = outdir / "wishlist.json"
-                write_wishlist_json(wishlist, wl_json)
+                write_wishlist_json(wishlist, wl_json, enrichment)
                 written.append(wl_json.name)
+
+            # Accrue our own price history. Sony only ever reports today's
+            # price, so this is the only way to know later whether a discount
+            # is actually good. Appends only when something moved.
+            if not args.no_price_log:
+                log_path = outdir / "wishlist_price_log.jsonl"
+                existed = log_path.exists()
+                try:
+                    moved = append_observations(
+                        wishlist, log_path, datetime.now().isoformat(timespec="seconds")
+                    )
+                except OSError as exc:
+                    err(c.yellow(f"warning: could not write price log: {exc}"))
+                else:
+                    if not existed:
+                        written.append(log_path.name)
+                    if moved and existed:
+                        say(c.dim(f"  {len(moved)} price change(s) recorded"), 2)
+                    elif existed:
+                        say(c.dim("  no price changes since last run"), 2)
 
     say(c.green(f"wrote {len(written)} file(s) to {outdir}/ ({', '.join(written)})"), 1)
 
@@ -452,6 +568,65 @@ def main(argv: list[str] | None = None) -> int:
         if "--verbose" in raw_args:
             traceback.print_exc()
         return EXIT_FATAL
+
+
+def _run_enrichment(wishlist, clients, outdir, say, err, c, verbosity, written) -> dict:
+    """Enrich the wishlist against IGDB/HowLongToBeat, reusing the local cache.
+
+    Enrichment is best-effort by construction: it is a nice-to-have layer on top
+    of an export that already succeeded, so a source outage degrades the run to
+    fewer columns instead of failing it.
+    """
+    cache_path = outdir / "wishlist_enrichment.json"
+    cache = load_cache(cache_path)
+    fresh = 0
+
+    def on_prog(done, total, title, cached):
+        nonlocal fresh
+        if not cached:
+            fresh += 1
+        if verbosity >= 3:
+            say(f"  enrich {done}/{total} {'(cached) ' if cached else ''}{title[:45]}", 3)
+
+    failures: dict = {}
+
+    def on_error(source, exc):
+        failures.setdefault(source, []).append(exc)
+
+    say(f"enriching wishlist via {', '.join(sorted(clients))}...", 2)
+    rows = enrich_titles(
+        ((item.product_id, item.name) for item in wishlist),
+        clients=clients,
+        cache=cache,
+        on_progress=on_prog,
+        on_error=on_error,
+    )
+    for source, excs in failures.items():
+        err(c.yellow(f"warning: {source} failed for {len(excs)} title(s): {excs[0]}"))
+
+    matched = sum(1 for r in rows.values() if r.get("matched_title"))
+    with_hours = sum(1 for r in rows.values() if r.get("hours_main") is not None)
+    say(
+        c.dim(
+            f"  matched {matched}/{len(rows)}, {with_hours} with a time-to-beat "
+            f"({fresh} fetched, {len(rows) - fresh} from cache)"
+        ),
+        2,
+    )
+
+    # Persist the cache as a superset: entries for items no longer on the
+    # wishlist are kept, so re-adding a game does not re-fetch it.
+    keep = dict(cache)
+    keep.update({k: v for k, v in rows.items() if worth_caching(v)})
+    existed = cache_path.exists()
+    try:
+        save_cache(keep, cache_path)
+    except OSError as exc:
+        err(c.yellow(f"warning: could not write enrichment cache: {exc}"))
+    else:
+        if not existed:
+            written.append(cache_path.name)
+    return rows
 
 
 def _load_previous(path_str: str, err, c) -> dict | None:

@@ -183,6 +183,77 @@ def test_normalize_wishlist_product():
     assert item.box_art_url.endswith("x.png")
 
 
+# The NONE-branded shape is what the endpoint returns when no
+# subscription is involved: Sony sends ["NONE"], never [].
+NONE_BRANDED_ENTRY = {
+    **PRODUCT_ENTRY,
+    "price": {
+        "__typename": "SkuPrice",
+        "basePrice": "$29.99",
+        "discountedPrice": "$14.99",
+        "discountText": "-50%",
+        "skuId": "UP1003-PPSA17168_00-HIFIRUSH00000000-U003",
+        "isFree": False,
+        "isExclusive": False,
+        "isTiedToSubscription": False,
+        "serviceBranding": ["NONE"],
+        "upsellServiceBranding": ["NONE"],
+        "upsellText": None,
+    },
+}
+# A price that IS the member price.
+PLUS_PRICED_ENTRY = {
+    **PRODUCT_ENTRY,
+    "price": {
+        **NONE_BRANDED_ENTRY["price"],
+        "serviceBranding": ["PS_PLUS"],
+        "isTiedToSubscription": True,
+    },
+}
+# A price that is NOT the member price, with a cheaper one advertised.
+PLUS_UPSELL_ENTRY = {
+    **PRODUCT_ENTRY,
+    "price": {
+        **NONE_BRANDED_ENTRY["price"],
+        "upsellServiceBranding": ["PS_PLUS"],
+        "upsellText": "PS Plus price $9.99",
+    },
+}
+
+
+def test_none_branding_normalizes_to_empty():
+    """Sony's ["NONE"] placeholder must not read as a subscription brand."""
+    item = normalize_wishlist_entry(NONE_BRANDED_ENTRY)
+    assert item.service_branding == []
+    assert item.upsell_service_branding == []
+    assert item.is_plus_price is False
+    assert item.has_plus_upsell is False
+    assert item.sku_id.endswith("-U003")
+
+
+def test_plus_price_is_distinct_from_plus_upsell():
+    """The two Plus signals are opposite facts and must never collapse."""
+    priced = normalize_wishlist_entry(PLUS_PRICED_ENTRY)
+    assert priced.is_plus_price is True
+    assert priced.has_plus_upsell is False
+    assert priced.is_tied_to_subscription is True
+
+    upsell = normalize_wishlist_entry(PLUS_UPSELL_ENTRY)
+    assert upsell.is_plus_price is False
+    assert upsell.has_plus_upsell is True
+    assert upsell.upsell_text == "PS Plus price $9.99"
+
+
+def test_missing_subscription_fields_default_safely():
+    """An older/!trimmed response without the branding keys must not crash."""
+    item = normalize_wishlist_entry(PRODUCT_ENTRY)
+    assert item.service_branding == []
+    assert item.upsell_service_branding == []
+    assert item.upsell_text == ""
+    assert item.is_tied_to_subscription is False
+    assert item.sku_id == ""
+
+
 def test_normalize_wishlist_concept_nulls():
     item = normalize_wishlist_entry(CONCEPT_ENTRY)
     assert item.kind == "Concept"

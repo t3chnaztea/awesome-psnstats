@@ -6,8 +6,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+### Added
+- `--report` writes an illustrated, self-contained HTML report
+  (`psn_report_<date>.html`) and a 1200x1200 share card (`psn_card_<date>.svg`).
+  It has six charts, each with a table view under it. Implies `--analyze`.
+- The card is also saved as `psn_card_<date>.png` when Chrome or Chromium is
+  already installed. No new dependency. `--no-png` skips it.
+- `--card-label TEXT` sets the heading on the share card.
+- `--wishlist` keeps a local price history in `wishlist_price_log.jsonl`. Sony
+  only reports today's price, so this is how you find out whether a discount is
+  any good. It adds a row only when a price moves, and skips unreleased games.
+  `psnstats.pricelog.price_summary()` reads it back. `--no-price-log` opts out.
+- The wishlist export has nine new columns, mostly PS Plus fields Sony was
+  already sending: `sku_id`, `service_branding`, `upsell_service_branding`,
+  `upsell_text`, `is_plus_price`, `has_plus_upsell`, `is_free`, `is_exclusive`
+  and `is_tied_to_subscription`. "This is the member price" and "there's a
+  member price you're not getting" are separate columns on purpose. In the CSV
+  they sit before `box_art_url`, so read columns by name.
+- `--enrich` adds how-long-to-beat hours and genres to the wishlist, as six more
+  columns (`hours_main`, `hours_complete`, `hours_source`, `genres`,
+  `matched_title`, `match_confidence`). Hours come from HowLongToBeat with IGDB
+  as fallback, genres from IGDB. Requires `--wishlist`, and sends your wishlist's
+  game titles to those two services.
+- Enrichment matches by title, so it runs through a confidence gate. Anything
+  below the gate is left unmatched instead of guessed. Results are cached in
+  `wishlist_enrichment.json`.
+- Optional extra `awesome-psnstats[hltb]` for HowLongToBeat. IGDB needs a free
+  Twitch client ID and secret and no extra dependency. Either one is enough.
+
 ### Security
-- CSV exports now neutralize formula injection: any `title`/`name` cell that
+- CSV exports now neutralize formula injection: any text cell that
   starts with a spreadsheet formula trigger (`= + - @` or tab/CR) is prefixed
   with `'` so a crafted game title or wishlist name can't execute as a formula
   when the file is opened in Excel/Sheets.
@@ -23,6 +53,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--limit 0` is rejected; it used to silently mean "no limit".
 - The friction-tolerance abandon rate counts a game once even when it is both
   early- and late-abandoned, so it can no longer exceed 100%.
+
+[1.2.0]: https://github.com/t3chnaztea/awesome-psnstats/releases/tag/v1.2.0
 
 ## [1.1.1] - 2026-07-12
 

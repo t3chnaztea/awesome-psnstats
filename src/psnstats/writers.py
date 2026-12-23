@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 
 from .analysis import Game
@@ -17,11 +18,18 @@ from .fetch import WishlistItem
 # Game titles and wishlist names are effectively free text, so neutralize any
 # cell that starts with one to prevent CSV formula injection.
 _FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+# A plain signed number ("-50%") is a value, not a formula, so it stays verbatim.
+_SIGNED_NUMBER = re.compile(r"[+-]\d+(?:[.,]\d+)?\s?%?")
 
 
 def _safe_cell(value):
     """Prefix a leading-formula string cell with ``'`` so it stays inert text."""
-    if isinstance(value, str) and value and value[0] in _FORMULA_TRIGGERS:
+    if (
+        isinstance(value, str)
+        and value
+        and value[0] in _FORMULA_TRIGGERS
+        and not _SIGNED_NUMBER.fullmatch(value)
+    ):
         return "'" + value
     return value
 
@@ -39,6 +47,9 @@ LIBRARY_COLUMNS = [
 
 # Wishlist export columns (--wishlist). Prices are Sony's localized display
 # strings (e.g. "$19.99"); empty for Concepts (unreleased, no SKU).
+# service_branding vs upsell_service_branding are deliberately separate columns:
+# the first says the shown price IS the PS Plus price, the second says a member
+# price exists that you are not getting. See WishlistItem.
 WISHLIST_COLUMNS = [
     "name",
     "product_id",
@@ -48,7 +59,29 @@ WISHLIST_COLUMNS = [
     "base_price",
     "discounted_price",
     "discount_text",
+    "sku_id",
+    "service_branding",
+    "upsell_service_branding",
+    "upsell_text",
+    "is_plus_price",
+    "has_plus_upsell",
+    "is_free",
+    "is_exclusive",
+    "is_tied_to_subscription",
     "box_art_url",
+]
+
+# Appended to the wishlist export only under --enrich (see psnstats.enrich).
+# hours_source names which source the hours came from, because HLTB and IGDB
+# average different sets of players and the numbers are not interchangeable. matched_title/match_confidence exist so the fuzzy title join
+# can be audited rather than trusted.
+ENRICHMENT_COLUMNS = [
+    "hours_main",
+    "hours_complete",
+    "hours_source",
+    "genres",
+    "matched_title",
+    "match_confidence",
 ]
 
 # Enriched columns emitted with --analyze (documented in the README).
@@ -151,25 +184,76 @@ def wishlist_item_to_dict(item: WishlistItem) -> dict:
         "base_price": item.base_price,
         "discounted_price": item.discounted_price,
         "discount_text": item.discount_text,
+        "sku_id": item.sku_id,
+        "service_branding": item.service_branding,
+        "upsell_service_branding": item.upsell_service_branding,
+        "upsell_text": item.upsell_text,
+        "is_plus_price": item.is_plus_price,
+        "has_plus_upsell": item.has_plus_upsell,
+        "is_free": item.is_free,
+        "is_exclusive": item.is_exclusive,
+        "is_tied_to_subscription": item.is_tied_to_subscription,
         "box_art_url": item.box_art_url,
     }
 
 
-def write_wishlist_json(items: list[WishlistItem], path: Path) -> int:
-    """Write ``{"wishlist": [...]}``. Returns row count."""
-    payload = {"wishlist": [wishlist_item_to_dict(i) for i in items]}
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+def _enrichment_cells(row: dict | None) -> dict:
+    """Flatten one merged enrichment row into its export columns.
+
+    An unmatched title yields empty cells rather than zeros: "we could not
+    confidently identify this game" must not read as "this game takes 0 hours".
+    """
+    row = row or {}
+    matched = row.get("matched_title") or ""
+    return {
+        "hours_main": row.get("hours_main") if row.get("hours_main") is not None else "",
+        "hours_complete": row.get("hours_complete") if row.get("hours_complete") is not None else "",
+        "hours_source": row.get("hours_source", ""),
+        "genres": row.get("genres") or [],
+        "matched_title": matched,
+        # Confidence describes a match; without one there is nothing to score.
+        "match_confidence": row.get("confidence", "") if matched else "",
+    }
+
+
+def write_wishlist_json(items: list[WishlistItem], path: Path, enrichment: dict | None = None) -> int:
+    """Write ``{"wishlist": [...]}``. Returns row count.
+
+    ``enrichment`` maps product_id to a merged row from :mod:`psnstats.enrich`;
+    when given, each item carries an ``enrichment`` object.
+    """
+    rows = []
+    for item in items:
+        row = wishlist_item_to_dict(item)
+        if enrichment is not None:
+            row["enrichment"] = _enrichment_cells(enrichment.get(item.product_id))
+        rows.append(row)
+    path.write_text(
+        json.dumps({"wishlist": rows}, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     return len(items)
 
 
-def write_wishlist_csv(items: list[WishlistItem], path: Path) -> int:
-    """Write the wishlist CSV (platforms joined with ``|``). Returns row count."""
+def write_wishlist_csv(items: list[WishlistItem], path: Path, enrichment: dict | None = None) -> int:
+    """Write the wishlist CSV (list columns joined with ``|``). Returns row count.
+
+    The enrichment columns are appended only when ``enrichment`` is supplied, so
+    a plain ``--wishlist`` run keeps the exact schema it has always had.
+    """
+    columns = WISHLIST_COLUMNS + (ENRICHMENT_COLUMNS if enrichment is not None else [])
+    list_columns = ("platforms", "service_branding", "upsell_service_branding", "genres")
     with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=WISHLIST_COLUMNS)
+        writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()
         for item in items:
             row = wishlist_item_to_dict(item)
-            row["platforms"] = "|".join(item.platforms)
+            if enrichment is not None:
+                row.update(_enrichment_cells(enrichment.get(item.product_id)))
+            # List-valued columns flatten with the same separator so a reader
+            # can split them uniformly; empty stays empty, not "[]".
+            for key in list_columns:
+                if key in row:
+                    row[key] = "|".join(row[key])
             writer.writerow({k: _safe_cell(v) for k, v in row.items()})
     return len(items)
 
